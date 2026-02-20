@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>PDF 서명 도구</title>
+    <script src="https://unpkg.com/pdf-lib/dist/pdf-lib.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+    <script>pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';</script>
+
+    <style>
+        body { font-family: sans-serif; text-align: center; padding: 20px; background-color: #f4f4f9; display: flex; flex-direction: column; align-items: center; }
+        .container { max-width: 800px; margin: auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        input[type="file"] { margin-bottom: 20px; }
+
+        #pdf-render-area {
+            position: relative; /* 중요: 선택 영역이 이 안에 오버레이 됨 */
+            margin: 20px 0;
+            border: 1px solid #ddd;
+            overflow: auto; /* PDF가 커지면 스크롤 가능 */
+            background-color: #eee;
+        }
+        #pdf-render-area canvas {
+            display: block; /* 불필요한 여백 제거 */
+            border: 1px solid #ccc;
+        }
+
+        #selection-box {
+            position: absolute;
+            border: 2px dashed red;
+            background-color: rgba(255, 0, 0, 0.1);
+            pointer-events: none; /* 선택 박스 위로 마우스 이벤트 통과 */
+            display: none; /* 초기에는 숨김 */
+        }
+
+        #fullscreen-signature-pad {
+            position: fixed; /* 전체 화면 */
+            top: 0; left: 0; right: 0; bottom: 0;
+            background-color: rgba(0,0,0,0.8);
+            display: none; /* 초기에는 숨김 */
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+        #fullscreen-signature-pad canvas {
+            background-color: white;
+            border: 2px solid #007bff;
+            cursor: crosshair;
+        }
+        #fullscreen-signature-pad .sig-controls {
+            position: absolute;
+            bottom: 20px;
+            display: flex;
+            gap: 10px;
+        }
+        .sig-controls button {
+            padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer;
+            font-size: 1.1em;
+        }
+        .sig-controls .clear-sig-btn { background: #dc3545; color: white; }
+        .sig-controls .save-sig-btn { background: #28a745; color: white; }
+        .sig-controls .cancel-sig-btn { background: #6c757d; color: white; }
+
+        .action-btns { margin-top: 20px; }
+        .action-btns button {
+            padding: 12px 25px; border: none; border-radius: 5px; cursor: pointer;
+            font-size: 1.2em; background: #007bff; color: white;
+        }
+        .action-btns button:hover { background: #0056b3; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>🖋️ PDF 서명 도구</h2>
+        
+        <p>1. 서명할 PDF 파일을 선택하세요.</p>
+        <input type="file" id="pdf-upload" accept=".pdf">
+
+        <p>2. 아래 PDF 미리보기에서 서명할 영역을 드래그하여 지정하세요.</p>
+        <div id="pdf-render-area">
+            <div id="selection-box"></div>
+        </div>
+        
+        <div class="action-btns">
+            <button id="start-sign-btn" style="display: none;">선택 영역에 서명 시작</button>
+            <button id="download-signed-pdf-btn" style="display: none;">서명된 PDF 다운로드</button>
+        </div>
+    </div>
+
+    <div id="fullscreen-signature-pad">
+        <canvas id="fullscreen-sig-canvas" width="800" height="400"></canvas>
+        <div class="sig-controls">
+            <button class="clear-sig-btn" onclick="clearFullscreenSig()">지우기</button>
+            <button class="save-sig-btn" onclick="saveFullscreenSig()">서명 완료</button>
+            <button class="cancel-sig-btn" onclick="cancelFullscreenSig()">취소</button>
+        </div>
+    </div>
+
+    <script src="touch.js"></script>
+</body>
+</html>
