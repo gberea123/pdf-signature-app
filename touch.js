@@ -9,40 +9,51 @@ const fullscreenSigPad = document.getElementById('fullscreen-signature-pad');
 const fullscreenSigCanvas = document.getElementById('fullscreen-sig-canvas');
 const fsCtx = fullscreenSigCanvas.getContext('2d');
 
-let currentPdfDoc = null; // 현재 로드된 PDF 문서 객체
-let selectedPdfFile = null; // 현재 선택된 PDF 파일
-let selectedPageNum = 1; // 현재 선택된 페이지 (단일 페이지 서명용)
-let selectedRect = { x: 0, y: 0, width: 0, height: 0 }; // 서명 영역 (PDF 좌표 기준)
-let signatureBase64 = null; // 서명 이미지 데이터 (Base64)
+let currentPdfDoc = null; 
+let selectedPdfFile = null; 
+let selectedPageNum = 1; 
+let selectedRect = { x: 0, y: 0, width: 0, height: 0 }; 
+let signatureBase64 = null; 
 
-// --- 풀스크린 서명 패드 로직 ---
+// --- 1. 풀스크린 서명 패드 로직 (마우스 & 터치 통합) ---
 let isDrawing = false;
 fsCtx.strokeStyle = "#000";
 fsCtx.lineWidth = 8;
 fsCtx.lineCap = "round";
 
-fullscreenSigCanvas.addEventListener('mousedown', (e) => {
-    isDrawing = true;
-    fsCtx.beginPath();
+const getPos = (e) => {
     const rect = fullscreenSigCanvas.getBoundingClientRect();
-    fsCtx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
-});
-
-fullscreenSigCanvas.addEventListener('mousemove', (e) => {
-    if (isDrawing) {
-        const rect = fullscreenSigCanvas.getBoundingClientRect();
-        fsCtx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
-        fsCtx.stroke();
+    if (e.touches) {
+        return { x: e.touches[0].clientX - rect.left, y: e.touches[0].clientY - rect.top };
     }
-});
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+};
 
-fullscreenSigCanvas.addEventListener('mouseup', () => {
-    isDrawing = false;
-});
-fullscreenSigCanvas.addEventListener('mouseout', () => { // 캔버스 밖으로 나가면 그리기 종료
-    isDrawing = false;
-});
+const startDraw = (e) => {
+    isDrawing = true;
+    const pos = getPos(e);
+    fsCtx.beginPath();
+    fsCtx.moveTo(pos.x, pos.y);
+    if (e.cancelable) e.preventDefault();
+};
 
+const moveDraw = (e) => {
+    if (!isDrawing) return;
+    const pos = getPos(e);
+    fsCtx.lineTo(pos.x, pos.y);
+    fsCtx.stroke();
+    if (e.cancelable) e.preventDefault();
+};
+
+const endDraw = () => isDrawing = false;
+
+fullscreenSigCanvas.addEventListener('mousedown', startDraw);
+fullscreenSigCanvas.addEventListener('mousemove', moveDraw);
+window.addEventListener('mouseup', endDraw);
+
+fullscreenSigCanvas.addEventListener('touchstart', startDraw, { passive: false });
+fullscreenSigCanvas.addEventListener('touchmove', moveDraw, { passive: false });
+fullscreenSigCanvas.addEventListener('touchend', endDraw);
 
 function clearFullscreenSig() {
     fsCtx.clearRect(0, 0, fullscreenSigCanvas.width, fullscreenSigCanvas.height);
@@ -50,20 +61,18 @@ function clearFullscreenSig() {
 
 function saveFullscreenSig() {
     signatureBase64 = fullscreenSigCanvas.toDataURL('image/png');
-    fullscreenSigPad.style.display = 'none'; // 서명 패드 닫기
-    downloadSignedPdfBtn.style.display = 'inline-block'; // 다운로드 버튼 표시
-    alert("서명이 성공적으로 저장되었습니다!");
-    // 미리보기 이미지 생성
+    
+    // 미리보기 이미지 로직
     let previewImg = document.getElementById('sig-preview');
     if (!previewImg) {
         previewImg = document.createElement('img');
         previewImg.id = 'sig-preview';
         previewImg.style.position = 'absolute';
-        previewImg.style.pointerEvents = 'none'; // 클릭 방해 안되게
-        pdfRenderArea.appendChild(previewImg);
+        previewImg.style.pointerEvents = 'none';
+        previewImg.style.zIndex = "10";
     }
+    pdfRenderArea.appendChild(previewImg); // 렌더 영역에 다시 붙여줌
     
-    // 미리보기 위치와 크기를 선택 영역과 일치시킴
     previewImg.src = signatureBase64;
     previewImg.style.left = selectionBox.style.left;
     previewImg.style.top = selectionBox.style.top;
@@ -72,36 +81,33 @@ function saveFullscreenSig() {
 
     fullscreenSigPad.style.display = 'none';
     downloadSignedPdfBtn.style.display = 'inline-block';
+    alert("서명이 완료되었습니다!");
 }
 
 function cancelFullscreenSig() {
     clearFullscreenSig();
-    signatureBase64 = null; // 서명 데이터 초기화
-    fullscreenSigPad.style.display = 'none'; // 서명 패드 닫기
-    alert("서명이 취소되었습니다.");
+    signatureBase64 = null;
+    fullscreenSigPad.style.display = 'none';
 }
 
-// --- PDF 렌더링 및 영역 선택 로직 ---
+// --- 2. PDF 렌더링 및 영역 선택 (마우스 & 터치) ---
 
-// PDF 파일 선택 이벤트
 pdfUploadInput.addEventListener('change', async (event) => {
     selectedPdfFile = event.target.files[0];
     if (!selectedPdfFile) return;
-
     const fileReader = new FileReader();
     fileReader.onload = async () => {
         const typedArray = new Uint8Array(fileReader.result);
         currentPdfDoc = await pdfjsLib.getDocument(typedArray).promise;
-        renderPdfPage(selectedPageNum); // 첫 페이지 렌더링
+        renderPdfPage(selectedPageNum);
     };
     fileReader.readAsArrayBuffer(selectedPdfFile);
 });
 
-// 특정 페이지 렌더링 함수
 async function renderPdfPage(pageNum) {
-    pdfRenderArea.innerHTML = ''; // 기존 페이지들 지우기
+    pdfRenderArea.innerHTML = ''; 
     const page = await currentPdfDoc.getPage(pageNum);
-    const viewport = page.getViewport({ scale: 1 }); // 스케일 조절
+    const viewport = page.getViewport({ scale: 1 }); 
     
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
@@ -109,148 +115,94 @@ async function renderPdfPage(pageNum) {
     canvas.width = viewport.width;
 
     pdfRenderArea.appendChild(canvas);
-    pdfRenderArea.appendChild(selectionBox); // selectionBox가 항상 위에 있도록 다시 추가
+    pdfRenderArea.appendChild(selectionBox); 
 
     await page.render({ canvasContext: context, viewport: viewport }).promise;
 
-    // --- 영역 선택 이벤트 리스너 ---
     let isSelecting = false;
     let startX, startY;
 
-    canvas.addEventListener('mousedown', (e) => {
+    const startSelect = (e) => {
         isSelecting = true;
         selectionBox.style.display = 'block';
-        startX = e.offsetX;
-        startY = e.offsetY;
+        const rect = canvas.getBoundingClientRect();
+        const x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+        const y = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+        startX = x; startY = y;
         selectionBox.style.left = startX + 'px';
         selectionBox.style.top = startY + 'px';
         selectionBox.style.width = '0px';
         selectionBox.style.height = '0px';
-        startSignBtn.style.display = 'none'; // 선택 시작 시 버튼 숨김
-    });
+        if (e.cancelable && e.touches) e.preventDefault();
+    };
 
-    canvas.addEventListener('mousemove', (e) => {
+    const moveSelect = (e) => {
         if (!isSelecting) return;
-        const currentX = e.offsetX;
-        const currentY = e.offsetY;
+        const rect = canvas.getBoundingClientRect();
+        const curX = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+        const curY = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
 
-        const width = Math.abs(currentX - startX);
-        const height = Math.abs(currentY - startY);
-        const left = Math.min(startX, currentX);
-        const top = Math.min(startY, currentY);
+        const width = Math.abs(curX - startX);
+        const height = Math.abs(curY - startY);
+        const left = Math.min(startX, curX);
+        const top = Math.min(startY, curY);
 
         selectionBox.style.left = left + 'px';
         selectionBox.style.top = top + 'px';
         selectionBox.style.width = width + 'px';
         selectionBox.style.height = height + 'px';
 
-        // PDF 좌표계로 변환하여 저장
-        selectedRect = {
-            x: left,
-            y: canvas.height - (top + height), // PDF는 Y축이 아래에서 시작
-            width: width,
-            height: height
-        };
-    });
+        selectedRect = { x: left, y: canvas.height - (top + height), width: width, height: height };
+        if (e.cancelable && e.touches) e.preventDefault();
+    };
 
-    canvas.addEventListener('mouseup', () => {
+    const endSelect = () => {
         isSelecting = false;
-        if (selectedRect.width > 10 && selectedRect.height > 10) { // 너무 작은 영역은 무시
-            startSignBtn.style.display = 'inline-block'; // 서명 시작 버튼 표시
-        } else {
-            selectionBox.style.display = 'none'; // 작은 영역은 선택 해제
-            startSignBtn.style.display = 'none';
-        }
-    });
+        startSignBtn.style.display = (selectedRect.width > 10) ? 'inline-block' : 'none';
+    };
+
+    canvas.addEventListener('mousedown', startSelect);
+    window.addEventListener('mousemove', moveSelect);
+    window.addEventListener('mouseup', endSelect);
+
+    canvas.addEventListener('touchstart', startSelect, { passive: false });
+    canvas.addEventListener('touchmove', moveSelect, { passive: false });
+    canvas.addEventListener('touchend', endSelect);
 }
 
-// 서명 시작 버튼 클릭 시
 startSignBtn.addEventListener('click', () => {
-    if (selectedRect.width === 0 || selectedRect.height === 0) {
-        alert("먼저 PDF에서 서명할 영역을 드래그하여 선택해주세요.");
-        return;
-    }
-    // 풀스크린 서명 패드 보여주기
     fullscreenSigPad.style.display = 'flex';
-    clearFullscreenSig(); // 기존 서명 지우기
+    clearFullscreenSig();
 });
 
-
-// --- PDF에 서명 삽입 및 다운로드 로직 ---
+// --- 3. PDF 저장 ---
 downloadSignedPdfBtn.addEventListener('click', async () => {
-    if (!currentPdfDoc || !selectedPdfFile || !signatureBase64) {
-        alert("PDF 파일 선택, 영역 지정, 서명까지 완료해야 합니다.");
-        return;
-    }
-
     const fileReader = new FileReader();
     fileReader.onload = async function() {
-        const existingPdfBytes = new Uint8Array(this.result);
-        const { PDFDocument, rgb, StandardFonts } = PDFLib;
-
-        const pdfDoc = await PDFDocument.load(existingPdfBytes);
-        const pages = pdfDoc.getPages();
-        const firstPage = pages[selectedPageNum - 1]; // 선택된 페이지 (현재는 첫 페이지)
-
-        // 캔버스 서명 이미지를 PDF에 임베드
+        const { PDFDocument } = PDFLib;
+        const pdfDoc = await PDFDocument.load(new Uint8Array(this.result));
+        const firstPage = pdfDoc.getPages()[selectedPageNum - 1];
         const signatureImage = await pdfDoc.embedPng(signatureBase64);
 
-        // PDF 페이지의 실제 크기
-        const { width: pageWidth, height: pageHeight } = firstPage.getSize();
-        
-        // PDF 좌표계에 맞춰 서명 이미지 그리기
         firstPage.drawImage(signatureImage, {
             x: selectedRect.x,
-            y: selectedRect.y, // PDFlib은 Y축이 아래에서 위로
+            y: selectedRect.y,
             width: selectedRect.width,
             height: selectedRect.height,
         });
 
-        // 수정된 PDF 저장 및 다운로드
         const modifiedPdfBytes = await pdfDoc.save();
-        const blob = new Blob([modifiedPdfBytes], { type: 'application/pdf' });
         const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
+        link.href = URL.createObjectURL(new Blob([modifiedPdfBytes], { type: 'application/pdf' }));
         link.download = "signed_document.pdf";
         link.click();
-
-        alert("서명된 PDF가 다운로드됩니다!");
-        // 다운로드 후 UI 초기화 (선택 사항)
-        selectionBox.style.display = 'none';
-        startSignBtn.style.display = 'none';
-        downloadSignedPdfBtn.style.display = 'none';
-        signatureBase64 = null;
     };
     fileReader.readAsArrayBuffer(selectedPdfFile);
 });
 
-// 초기화 시 필요한 부분
 window.onload = () => {
     selectionBox.style.display = 'none';
     startSignBtn.style.display = 'none';
     downloadSignedPdfBtn.style.display = 'none';
     fullscreenSigPad.style.display = 'none';
 };
-// 터치 이벤트 대응 (모바일/태블릿)
-fullscreenSigCanvas.addEventListener('touchstart', (e) => {
-    isDrawing = true;
-    const rect = fullscreenSigCanvas.getBoundingClientRect();
-    const touch = e.touches[0];
-    fsCtx.beginPath();
-    fsCtx.moveTo(touch.clientX - rect.left, touch.clientY - rect.top);
-    // 터치 시 화면 스크롤 방지
-    if (e.target == fullscreenSigCanvas) e.preventDefault();
-}, { passive: false });
-
-fullscreenSigCanvas.addEventListener('touchmove', (e) => {
-    if (!isDrawing) return;
-    const rect = fullscreenSigCanvas.getBoundingClientRect();
-    const touch = e.touches[0];
-    fsCtx.lineTo(touch.clientX - rect.left, touch.clientY - rect.top);
-    fsCtx.stroke();
-    if (e.target == fullscreenSigCanvas) e.preventDefault();
-}, { passive: false });
-
-fullscreenSigCanvas.addEventListener('touchend', () => {
-    isDrawing = false;
-});
